@@ -194,6 +194,151 @@ now(function()
   vim.keymap.set('n', '<space>e', function()
     MiniFiles.open()
   end, { desc = 'mini.pick.files' })
+
+  -- Git status integration
+  local nsMiniFiles = vim.api.nvim_create_namespace('mini_files_git')
+  local gitStatusCache = {}
+
+  local function setupGitHighlights()
+    vim.api.nvim_set_hl(0, 'MiniFilesGitStaged', { fg = '#89b4fa' })
+    vim.api.nvim_set_hl(0, 'MiniFilesGitChange', { fg = '#fab387' })
+    vim.api.nvim_set_hl(0, 'MiniFilesGitDelete', { fg = '#f38ba8' })
+    vim.api.nvim_set_hl(0, 'MiniFilesGitUntrack', { fg = '#a6e3a1' })
+    vim.api.nvim_set_hl(0, 'MiniFilesGitIgnore', { fg = '#6c7086' })
+  end
+  setupGitHighlights()
+  vim.api.nvim_create_autocmd('ColorScheme', { callback = setupGitHighlights })
+
+  local function mapSymbols(status)
+    local statusMap = {
+      [' M'] = { symbol = '•', hlGroup = 'MiniFilesGitChange' },
+      ['M '] = { symbol = '✹', hlGroup = 'MiniFilesGitChange' },
+      ['MM'] = { symbol = '≠', hlGroup = 'MiniFilesGitChange' },
+      ['A '] = { symbol = '+', hlGroup = 'MiniFilesGitStaged' },
+      ['AA'] = { symbol = '≈', hlGroup = 'MiniFilesGitStaged' },
+      ['D '] = { symbol = '-', hlGroup = 'MiniFilesGitDelete' },
+      ['AM'] = { symbol = '⊕', hlGroup = 'MiniFilesGitChange' },
+      ['AD'] = { symbol = '-•', hlGroup = 'MiniFilesGitChange' },
+      ['R '] = { symbol = '→', hlGroup = 'MiniFilesGitChange' },
+      ['U '] = { symbol = '‖', hlGroup = 'MiniFilesGitChange' },
+      ['UU'] = { symbol = '⇄', hlGroup = 'MiniFilesGitStaged' },
+      ['UA'] = { symbol = '⊕', hlGroup = 'MiniFilesGitStaged' },
+      ['??'] = { symbol = '?', hlGroup = 'MiniFilesGitUntrack' },
+      ['!!'] = { symbol = '!', hlGroup = 'MiniFilesGitIgnore' },
+    }
+    local result = statusMap[status] or { symbol = '?', hlGroup = 'NonText' }
+    return result.symbol, result.hlGroup
+  end
+
+  local function parseGitStatus(content)
+    local gitStatusMap = {}
+    for line in content:gmatch('[^\r\n]+') do
+      local status, filePath = string.match(line, '^(..)%s+(.*)')
+      if status and filePath then
+        local parts = {}
+        for part in filePath:gmatch('[^/]+') do
+          table.insert(parts, part)
+        end
+        local currentKey = ''
+        for i, part in ipairs(parts) do
+          currentKey = i > 1 and (currentKey .. '/' .. part) or part
+          if i == #parts then
+            gitStatusMap[currentKey] = status
+          elseif status ~= '!!' then
+            if not gitStatusMap[currentKey] or gitStatusMap[currentKey] == '!!' then
+              gitStatusMap[currentKey] = status
+            end
+          end
+        end
+      end
+    end
+    return gitStatusMap
+  end
+
+  local function updateMiniWithGit(buf_id, gitStatusMap)
+    vim.schedule(function()
+      local nlines = vim.api.nvim_buf_line_count(buf_id)
+      local cwd = vim.fs.root(buf_id, '.git')
+      if not cwd then return end
+      local escapedcwd = vim.pesc(vim.fs.normalize(cwd))
+
+      for i = 1, nlines do
+        local entry = MiniFiles.get_fs_entry(buf_id, i)
+        if not entry then break end
+        local relativePath = entry.path:gsub('^' .. escapedcwd .. '/', '')
+        local status = gitStatusMap[relativePath]
+        if status then
+          local symbol, hlGroup = mapSymbols(status)
+          vim.api.nvim_buf_set_extmark(buf_id, nsMiniFiles, i - 1, 0, {
+            sign_text = symbol,
+            sign_hl_group = hlGroup,
+            priority = 2,
+          })
+          -- Color the file name text
+          local line = vim.api.nvim_buf_get_lines(buf_id, i - 1, i, false)[1]
+          local nameStartCol = line and line:find(vim.pesc(entry.name)) or 0
+          if nameStartCol > 0 then
+            vim.api.nvim_buf_set_extmark(buf_id, nsMiniFiles, i - 1, nameStartCol - 1, {
+              end_col = nameStartCol + #entry.name - 1,
+              hl_group = hlGroup,
+            })
+          end
+        end
+      end
+    end)
+  end
+
+  local function updateGitStatus(buf_id)
+    local cwd = vim.fs.root(buf_id, '.git')
+    if not cwd then return end
+
+    local currentTime = os.time()
+    if gitStatusCache[cwd] and currentTime - gitStatusCache[cwd].time < 2 then
+      updateMiniWithGit(buf_id, gitStatusCache[cwd].statusMap)
+    else
+      vim.system(
+        { 'git', 'status', '--ignored', '--porcelain' },
+        { text = true, cwd = cwd },
+        function(content)
+          if content.code == 0 then
+            local gitStatusMap = parseGitStatus(content.stdout)
+            gitStatusCache[cwd] = { time = currentTime, statusMap = gitStatusMap }
+            updateMiniWithGit(buf_id, gitStatusMap)
+          end
+        end
+      )
+    end
+  end
+
+  local git_au = vim.api.nvim_create_augroup('MiniFiles_git', { clear = true })
+  vim.api.nvim_create_autocmd('User', {
+    group = git_au,
+    pattern = 'MiniFilesExplorerOpen',
+    callback = function()
+      gitStatusCache = {}
+      updateGitStatus(vim.api.nvim_get_current_buf())
+    end,
+  })
+  vim.api.nvim_create_autocmd('User', {
+    group = git_au,
+    pattern = 'MiniFilesExplorerClose',
+    callback = function()
+      gitStatusCache = {}
+    end,
+  })
+  vim.api.nvim_create_autocmd('User', {
+    group = git_au,
+    pattern = 'MiniFilesBufferUpdate',
+    callback = function(args)
+      local bufnr = args.data.buf_id
+      local cwd = vim.fs.root(bufnr, '.git')
+      if cwd and gitStatusCache[cwd] then
+        updateMiniWithGit(bufnr, gitStatusCache[cwd].statusMap)
+      else
+        updateGitStatus(bufnr)
+      end
+    end,
+  })
 end)
 
 later(function()
