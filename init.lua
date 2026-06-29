@@ -375,3 +375,36 @@ later(function()
   vim.keymap.set('n', 'mms', MiniMap.toggle_side, { desc = 'MiniMap.toggle_side' })
   vim.keymap.set('n', 'mmt', MiniMap.toggle, { desc = 'MiniMap.toggle' })
 end)
+
+-- LSP (Neovim 0.11+ native API)
+--   各サーバの設定は lsp/<name>.lua に置く。
+--   Neovim が runtimepath の lsp/<name>.lua を自動的に vim.lsp.config(<name>) として読み込むため、
+--   ここでは lsp/ フォルダを走査して名前を集め、一括で有効化するだけでよい。
+--   → 新しいサーバを追加するときは lsp/ にファイルを1つ置くだけ。
+later(function()
+  -- 各サーバ設定(cmd/filetypes/root_markers 等)の既定値を提供
+  add('neovim/nvim-lspconfig')
+
+  local lsp_dir = vim.fn.stdpath('config') .. '/lsp'
+  if vim.fn.isdirectory(lsp_dir) == 1 then
+    local servers = {}
+    for name, type_ in vim.fs.dir(lsp_dir) do
+      local server = type_ == 'file' and name:match('^(.+)%.lua$') or nil
+      if server then
+        table.insert(servers, server)
+      end
+    end
+    if #servers > 0 then
+      vim.lsp.enable(servers)
+    end
+  end
+
+  -- gr系(grn/gra/grr/gri)・K・gO・[d/]d は Neovim 0.11+ の標準マッピング。
+  -- 標準に無い定義ジャンプ(gd)だけ補う。
+  create_autocmd('LspAttach', {
+    callback = function(ev)
+      vim.keymap.set('n', 'gd', vim.lsp.buf.definition,
+        { buffer = ev.buf, desc = 'Goto definition' })
+    end,
+  })
+end)
