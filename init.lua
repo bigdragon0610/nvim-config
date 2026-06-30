@@ -427,6 +427,16 @@ later(function()
   vim.keymap.set('n', '<space>i', '<cmd>PasteImage<cr>', { desc = 'Paste image from clipboard' })
 end)
 
+later(function()
+  add('3rd/image.nvim')
+  require('image').setup({
+    backend = 'kitty',
+    processor = 'magick_cli', -- ImageMagick の magick CLI を使う(luarocks 不要)
+    -- 画像ファイル(png/jpg 等)を開いたら画像として表示する(VSCode 相当)
+    hijack_file_patterns = { '*.png', '*.jpg', '*.jpeg', '*.gif', '*.webp', '*.avif' },
+  })
+end)
+
 -- クリップボードを汚さない削除（ブラックホールレジスタ）
 vim.keymap.set({ 'n', 'x' }, '<space>d', '"_d', { desc = 'Delete to black hole' })
 -- x はコピー用途で使わないので、デフォルトでクリップボードを汚さないように上書き
