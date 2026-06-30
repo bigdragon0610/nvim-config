@@ -408,3 +408,29 @@ later(function()
     end,
   })
 end)
+
+later(function()
+  add('HakonHarnes/img-clip.nvim')
+  require('img-clip').setup({
+    default = {
+      file_name = '%Y-%m-%d-%H-%M-%S', -- 例: 2026-07-01-00-40-07
+      prompt_for_file_name = false,    -- ファイル名を聞かずに即保存
+      insert_mode_after_paste = false, -- 貼り付け後はノーマルモードのまま
+      verbose = false,
+    },
+    -- markdown は img-clip 既定の ![]($FILE_PATH) を使用。
+    -- blog ディレクトリ配下だけ <img> タグにする設定は
+    -- <blog>/.img-clip.lua で上書きしている。
+  })
+
+  -- クリップボードの画像を保存し、markdown(または img タグ)を挿入
+  vim.keymap.set('n', '<space>i', '<cmd>PasteImage<cr>', { desc = 'Paste image from clipboard' })
+end)
+
+-- クリップボードを汚さない削除（ブラックホールレジスタ）
+vim.keymap.set({ 'n', 'x' }, '<space>d', '"_d', { desc = 'Delete to black hole' })
+-- x はコピー用途で使わないので、デフォルトでクリップボードを汚さないように上書き
+vim.keymap.set({ 'n', 'x' }, 'x', '"_x', { desc = 'Delete char without copying' })
+
+-- ビジュアルでの貼り付け時に、置き換えられたテキストでレジスタを汚さない
+vim.keymap.set('x', 'p', '"_dP', { desc = 'Paste without yanking replaced text' })
