@@ -405,6 +405,9 @@ later(function()
     callback = function(ev)
       vim.keymap.set('n', 'gd', vim.lsp.buf.definition,
         { buffer = ev.buf, desc = 'Goto definition' })
+
+      -- 標準の補完(<c-x><c-o>相当)を、入力に応じて自動でポップアップさせる。
+      vim.lsp.completion.enable(true, ev.data.client_id, ev.buf, { autotrigger = true })
     end,
   })
 end)
